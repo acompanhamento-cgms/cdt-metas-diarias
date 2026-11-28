@@ -322,8 +322,12 @@ function modal(nome){
   if(!d.open) d.showModal();
 }
 async function api(body){
-  const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
-  const j=await r.json(); if(!j.ok) throw new Error(j.erro||'erro'); return j;
+  const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),60000);
+  let r; try{ r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),signal:ctl.signal}) }
+  catch(e){ throw new Error(e.name==='AbortError'?'a planilha do Google demorou mais de 1 minuto para responder. Tente de novo.':'sem conexão com a planilha. Confira a internet e tente de novo.') }
+  finally{ clearTimeout(tm) }
+  const t=await r.text(); let j; try{ j=JSON.parse(t) }catch{ throw new Error('a planilha do Google está ocupada ou com erro temporário. Aguarde alguns segundos e tente de novo.') }
+  if(!j.ok) throw new Error(j.erro||'erro'); return j;
 }
 let ocupado=false;
 async function registrar(tipo){
@@ -430,12 +434,15 @@ function gImp(){
 }
 const num=id=>Math.max(0,parseInt(($('#'+id)||{}).value,10)||0);
 async function salvarBase(nb,msgId,okTxt){
-  const msg=$('#'+msgId); msg.style.color='var(--ink)'; msg.textContent='Salvando…';
+  const btn=document.querySelector('#g_apply,#g_save'); if(btn){btn.disabled=true;btn.textContent='Salvando… aguarde'}
+  const msg=$('#'+msgId); msg.style.color='var(--ink)'; msg.textContent='Salvando na planilha… pode levar alguns segundos.'; msg.scrollIntoView({block:'nearest'});
   const h=new Date(); nb.atualizado=`${h.toLocaleDateString('pt-BR')} às ${h.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})} (gestão)`;
   try{
     if(API_URL){ aplicar(await api({acao:'base',base:nb,pin:SES.pin})); guardarHistorico() } else { BASE=nb; render() }
-    gRender(); const m=$('#'+msgId); if(m){m.style.color='var(--teal9)';m.textContent=okTxt}
-  }catch(e){ msg.style.color='var(--red)'; msg.textContent='Não salvou: '+(e.message||'sem conexão') }
+    if(msgId==='a_msg'){ IMP=null; msgId='i_msg' }
+    gRender(); const m=$('#'+msgId); if(m){m.style.color='var(--teal9)';m.textContent='✓ '+okTxt;m.scrollIntoView({block:'nearest'})}
+  }catch(e){ const m=$('#'+msgId)||msg; m.style.color='var(--red)'; m.textContent='Não salvou: '+(e.message||'sem conexão'); m.scrollIntoView({block:'nearest'});
+    if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent=btn.id==='g_apply'?'Tentar de novo':'Salvar para todos'} }
 }
 function salvarGestao(){
   const nb=JSON.parse(JSON.stringify(BASE)), hoje=new Date();
@@ -534,7 +541,7 @@ function aplicarImp(){
     nb.data=new Date().toLocaleDateString('pt-BR'); nb.vendedores=nb.vendedores.map((v,i)=>({...v,hoje:S.V[i].hoje,q2:S.V[i].q2,vendas:S.V[i].vendas})); nb.canais={...S.canaisObj}; nb.tim.real=S.tim.real; nb.ms_cdt=nb.ms_tim=Date.now();
     nb.refu.real=I.total; nb.vendedores=nb.vendedores.map(v=>({...v,refu_mes:I.por[v.nome]||0}));
   }
-  IMP=null; salvarBase(nb,'i_msg','Relatório aplicado como número oficial para todos.');
+  salvarBase(nb,'a_msg','Relatório aplicado como número oficial para todos.').then(()=>{ if(!document.querySelector('#a_msg')||$('#i_msg').textContent.startsWith('✓')) IMP=null; });
 }
 async function conferir(acao,id){
   try{ if(API_URL){ aplicar(await api({acao,id,pin:SES.pin})); if(acao==='recusar')guardarHistorico() } else { if(acao==='recusar')LANC=LANC.filter(l=>l.id!==id); else LANC=LANC.map(l=>l.id===id?{...l,st:'validado'}:l); LS.set('cdt_demo',JSON.stringify(LANC)); render() } gRender() }
